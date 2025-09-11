@@ -176,7 +176,9 @@ NSString* const kAPPBackgroundEventDeactivate = @"deactivate";
                    error:NULL];
     
     // Do not stop playing music by other apps
-    [session setCategory:AVAudioSessionCategoryAmbient error:NULL];
+    [session setCategory:AVAudioSessionCategoryAmbient
+             withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                   error:NULL];
 
     // Active the audio session
     [session setActive:YES error:NULL];
