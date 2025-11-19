@@ -24,6 +24,7 @@ package de.appplant.cordova.plugin.background;
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -34,8 +35,10 @@ import android.content.res.Resources;
 import android.os.Binder;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
-import android.app.NotificationChannel;
+import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -47,6 +50,11 @@ import static android.os.PowerManager.PARTIAL_WAKE_LOCK;
  * when low on memory.
  */
 public class ForegroundService extends Service {
+
+    private static final String TAG = "ROS_ForegroundService";
+    private static final long STOP_TIMEOUT_MS = 3500;
+    private final Handler stopHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean isStopping = false;
 
     // Fixed ID for the 'foreground' notification
     public static final int NOTIFICATION_ID = -574543954;
@@ -107,8 +115,42 @@ public class ForegroundService extends Service {
     @Override
     public void onDestroy()
     {
+        Log.d(TAG, "onDestroy called");
         super.onDestroy();
+        ensureServiceStops();
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        Log.d(TAG, "onTaskRemoved - stopping service");
+        super.onTaskRemoved(rootIntent);
+        ensureServiceStops();
+    }
+
+    private void ensureServiceStops() {
+        if (isStopping) return;
+        isStopping = true;
+
+        stopHandler.postDelayed(() -> {
+            Log.w(TAG, "Stop timeout - forcing stop");
+            forceStop();
+        }, STOP_TIMEOUT_MS);
+
         sleepWell();
+    }
+
+    private void forceStop() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+                wakeLock = null;
+            }
+            stopForeground(true);
+            getNotificationManager().cancel(NOTIFICATION_ID);
+        } catch (Exception e) {
+            Log.e(TAG, "Error in forceStop", e);
+        }
+        stopSelf();
     }
 
     /**
@@ -150,15 +192,20 @@ public class ForegroundService extends Service {
      */
     private void sleepWell()
     {
-        stopForeground(true);
-        getNotificationManager().cancel(NOTIFICATION_ID);
+        try {
+            stopForeground(true);
+            getNotificationManager().cancel(NOTIFICATION_ID);
 
-        if (wakeLock != null) {
-            wakeLock.release();
-            wakeLock = null;
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+                wakeLock = null;
+            }
+            
+            stopHandler.removeCallbacksAndMessages(null);
+            stopSelf();
+        } catch (Exception e) {
+            Log.e(TAG, "Error in sleepWell", e);
         }
-
-        stopSelf();
     }
 
     /**
