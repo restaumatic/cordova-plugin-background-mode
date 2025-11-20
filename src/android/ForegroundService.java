@@ -129,17 +129,22 @@ public class ForegroundService extends Service {
     }
 
     private void ensureServiceStops() {
-        if (!isStopping.compareAndSet(false, true)) return;  
+        if (!isStopping.compareAndSet(false, true)) return;
         
         stopHandler.postDelayed(() -> {  
             Log.w(TAG, "Stop timeout - forcing stop");  
-            forceStop();  
+            forceStop();
         }, STOP_TIMEOUT_MS);  
 
-        sleepWell();  
+        sleepWell();
     }
 
     private void forceStop() {
+        if (!isStopping.get()) {
+            Log.w(TAG, "forceStop called but service not stopping - ignoring");
+            return;
+        }
+        
         try {
             if (wakeLock != null && wakeLock.isHeld()) {
                 wakeLock.release();
