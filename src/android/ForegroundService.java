@@ -40,6 +40,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 import static android.os.PowerManager.PARTIAL_WAKE_LOCK;
@@ -54,7 +55,7 @@ public class ForegroundService extends Service {
     private static final String TAG = "ROS_ForegroundService";
     private static final long STOP_TIMEOUT_MS = 3500;
     private final Handler stopHandler = new Handler(Looper.getMainLooper());
-    private volatile boolean isStopping = false;
+    private final AtomicBoolean isStopping = new AtomicBoolean(false);
 
     // Fixed ID for the 'foreground' notification
     public static final int NOTIFICATION_ID = -574543954;
@@ -128,15 +129,14 @@ public class ForegroundService extends Service {
     }
 
     private void ensureServiceStops() {
-        if (isStopping) return;
-        isStopping = true;
+        if (!isStopping.compareAndSet(false, true)) return;  
+        
+        stopHandler.postDelayed(() -> {  
+            Log.w(TAG, "Stop timeout - forcing stop");  
+            forceStop();  
+        }, STOP_TIMEOUT_MS);  
 
-        stopHandler.postDelayed(() -> {
-            Log.w(TAG, "Stop timeout - forcing stop");
-            forceStop();
-        }, STOP_TIMEOUT_MS);
-
-        sleepWell();
+        sleepWell();  
     }
 
     private void forceStop() {
@@ -201,10 +201,11 @@ public class ForegroundService extends Service {
                 wakeLock = null;
             }
             
-            stopHandler.removeCallbacksAndMessages(null);
             stopSelf();
         } catch (Exception e) {
             Log.e(TAG, "Error in sleepWell", e);
+        } finally {
+            stopHandler.removeCallbacksAndMessages(null);
         }
     }
 
