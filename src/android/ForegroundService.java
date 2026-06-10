@@ -54,6 +54,10 @@ public class ForegroundService extends Service {
 
     private static final String TAG = "ROS_ForegroundService";
     private static final long STOP_TIMEOUT_MS = 3500;
+    // Android 14+ enforces a ~6h cap on dataSync foreground services. Self-stop earlier so we
+    // never hit RemoteServiceException$ForegroundServiceDidNotStopInTimeException; the JS layer
+    // re-arms the service on the next app foreground via BackgroundMode.startService().
+    private static final long MAX_RUNTIME_MS = 5L * 60L * 60L * 1000L;
     private final Handler stopHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean isStopping = new AtomicBoolean(false);
 
@@ -107,7 +111,14 @@ public class ForegroundService extends Service {
     public void onCreate()
     {
         super.onCreate();
-        keepAwake();
+        try {
+            keepAwake();
+        } catch (Exception e) {
+            // Belt-and-braces: any throw from keepAwake() during Service.onCreate() would crash
+            // the process via ActivityThread.handleCreateService. Swallow + stopSelf().
+            Log.e(TAG, "keepAwake threw in onCreate - stopping service", e);
+            stopSelf();
+        }
     }
 
     /**
@@ -177,10 +188,20 @@ public class ForegroundService extends Service {
         boolean isSilent    = settings.optBoolean("silent", false);
 
         if (!isSilent) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, makeNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-            } else {
-                startForeground(NOTIFICATION_ID, makeNotification());
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFICATION_ID, makeNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                } else {
+                    startForeground(NOTIFICATION_ID, makeNotification());
+                }
+            } catch (Exception e) {
+                // On Android 12+ (API 31+) the system throws ForegroundServiceStartNotAllowedException
+                // when the app is not in a state allowed to start a foreground service. Thrown from
+                // Service.onCreate(), that crashes the whole process. Swallow + stopSelf(); the JS
+                // layer will re-arm via BackgroundMode.startService() on the next app foreground.
+                Log.w(TAG, "startForeground rejected by system - giving up service start", e);
+                stopSelf();
+                return;
             }
         }
 
@@ -190,6 +211,12 @@ public class ForegroundService extends Service {
                 PARTIAL_WAKE_LOCK, "backgroundmode:wakelock");
 
         wakeLock.acquire();
+
+        // Pre-empt Android 14+ ~6h runtime cap on dataSync foreground services.
+        stopHandler.postDelayed(() -> {
+            Log.i(TAG, "Max runtime reached - self-stopping foreground service");
+            ensureServiceStops();
+        }, MAX_RUNTIME_MS);
     }
 
     /**
